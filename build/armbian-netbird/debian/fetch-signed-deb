@@ -1,0 +1,52 @@
+#!/bin/sh
+# Usage: fetch-signed-deb <version> <arch> <dir>
+# Take the netbird binary from upstream's signed apt repository:
+# InRelease (signature) -> Packages (SHA256) -> .deb (SHA256).
+# Every step stops the build. The .deb is unpacked with dpkg-deb -x, so its
+# maintainer scripts never run.
+set -eu
+version=$1 arch=$2 dir=$3
+repo=https://pkgs.netbird.io/debian
+work=debian/signed
+index=main/binary-$arch/Packages
+
+rm -rf "$work"
+mkdir -p "$work"
+gpg --dearmor < debian/upstream/signing-key.asc > "$work/key.gpg"
+curl -fsSL --retry 3 -o "$work/InRelease" "$repo/dists/stable/InRelease"
+gpgv --keyring "$PWD/$work/key.gpg" --output "$work/Release" "$work/InRelease"
+
+want=$(awk -v f="$index" '/^[^ ]/ { s = ($0 == "SHA256:") } s && $3 == f { print $1 }' "$work/Release")
+if [ -z "$want" ]; then
+	echo "fetch-signed-deb: no SHA256 for $index in the signed Release" >&2
+	exit 1
+fi
+curl -fsSL --retry 3 -o "$work/Packages" "$repo/dists/stable/$index"
+echo "$want  $work/Packages" | sha256sum -c -
+
+awk -v v="$version" -v a="$arch" 'BEGIN { RS = ""; FS = "\n" }
+{
+	p = ver = ar = fn = sha = ""
+	for (i = 1; i <= NF; i++) {
+		if ($i ~ /^Package: /) p = substr($i, 10)
+		else if ($i ~ /^Version: /) ver = substr($i, 10)
+		else if ($i ~ /^Architecture: /) ar = substr($i, 15)
+		else if ($i ~ /^Filename: /) fn = substr($i, 11)
+		else if ($i ~ /^SHA256: /) sha = substr($i, 9)
+	}
+	if (p == "netbird" && ver == v && ar == a) print fn, sha
+}' "$work/Packages" > "$work/entry"
+if [ "$(wc -l < "$work/entry")" -ne 1 ]; then
+	echo "fetch-signed-deb: want one netbird $version $arch in $index, found $(wc -l < "$work/entry")" >&2
+	exit 1
+fi
+read -r file sha < "$work/entry"
+case $file in
+pool/*.deb) ;;
+*) echo "fetch-signed-deb: unexpected Filename $file" >&2; exit 1 ;;
+esac
+curl -fsSL --retry 3 -o "$work/netbird.deb" "$repo/$file"
+echo "$sha  $work/netbird.deb" | sha256sum -c -
+
+dpkg-deb -x "$work/netbird.deb" "$work/root"
+install -D -m755 "$work/root/usr/bin/netbird" "$dir/netbird"
