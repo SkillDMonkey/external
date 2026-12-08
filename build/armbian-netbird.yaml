@@ -4,6 +4,7 @@ method: build
 # architecture builds the client from the tag. The upstream package installs
 # its service from postinst: in an image build chroot it writes a SysV script
 # and starts the daemon. Local packaging in build/armbian-netbird/debian/.
+# No bookworm: its Go 1.19 cannot read go.mod or switch toolchain.
 upstream:
   url: https://github.com/netbirdio/netbird
 releases: all
@@ -14,3 +15,6 @@ architectures:
 target: utils
 install:
 - armbian-netbird
+skip:
+- bookworm/amd64
+- bookworm/arm64
