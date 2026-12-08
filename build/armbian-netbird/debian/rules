@@ -7,16 +7,9 @@ include /usr/share/dpkg/architecture.mk
 PKG = debian/armbian-netbird
 OUT = debian/package
 
-# The Go toolchain that go.mod names, as a module from proxy.golang.org,
-# checked against sum.golang.org. The release's golang-go only downloads it:
-# bookworm has Go 1.19, which cannot read go.mod or switch toolchain itself.
-GO_VERSION := $(shell sed -n 's/^toolchain go//p' go.mod)
-ifeq ($(GO_VERSION),)
-GO_VERSION := $(shell sed -n 's/^go //p' go.mod)
-endif
-GO_TOOLCHAIN = golang.org/toolchain@v0.0.1-go$(GO_VERSION).linux-$(DEB_HOST_ARCH)
-GO = $(GOPATH)/pkg/mod/$(GO_TOOLCHAIN)/bin/go
-export GOTOOLCHAIN = local
+# go.mod sets the Go version. GOTOOLCHAIN downloads it when the release has an
+# older Go. sum.golang.org checks the toolchain and the modules.
+export GOTOOLCHAIN = auto
 export GOPROXY = https://proxy.golang.org
 export GOSUMDB = sum.golang.org
 export GOFLAGS = -mod=readonly -trimpath -modcacherw
@@ -29,11 +22,7 @@ export GOCACHE = $(CURDIR)/debian/go-cache
 
 override_dh_auto_build:
 	mkdir -p $(OUT)/LICENSES
-	# Outside the source tree: Go 1.19 cannot parse its go.mod.
-	cd / && go mod download $(GO_TOOLCHAIN)
-	# Module zips carry no mode bits.
-	chmod u+x $(dir $(GO))* $(GOPATH)/pkg/mod/$(GO_TOOLCHAIN)/pkg/tool/*/*
-	$(GO) build -ldflags "-s -w -X github.com/netbirdio/netbird/version.version=$(DEB_VERSION_UPSTREAM)" \
+	go build -ldflags "-s -w -X github.com/netbirdio/netbird/version.version=$(DEB_VERSION_UPSTREAM)" \
 		-o $(OUT)/netbird ./client
 	cp LICENSE $(OUT)/LICENSE
 	cp LICENSES/BSD-3-Clause.txt $(OUT)/LICENSES/
